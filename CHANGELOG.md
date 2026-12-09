@@ -11,6 +11,11 @@
 - 保留 metadata tag 位置与形式校验：放错位置（如 table 专属的 `json` 写到 struct 上）解析时直接报错，不再静默忽略；纯 tag 带值（`json='y'`）与必须带值的裸写（`(sep)`、`(enum)`）也会报错，这两类错误原先都会静默不生效。用户自定义 filter tag（含 `-tag` 排除形式）不受影响。
 
 #### Changed
+- [破坏性] 发行包一分为三，主包 `cfggen.jar` 移除了 Apache POI、ICU4J、MCP SDK 及 Simple OpenAI（`byai`/`translate` 改用 JDK `HttpClient` + FastJSON2），体积降至约 7.58 MiB：
+  - `cfggen.jar`（主包）：保留读表（FastExcel / CSV / JSON）、多语言代码与数据生成、校验检索、国际化、AI 辅助（`byai`/`translate`）、编辑器服务（`-gen server`）及 CSV/JSON 写回，可单包用于读表、生成与 CSV/JSON 编辑。
+  - `cfggen-excel-write.jar`（可选 Excel 写回包，源码位于 `cfgdev/cfggen-excel-write`）：打包 Apache POI 与 Excel 写回实现，主包通过 `ServiceLoader` 和 `Class-Path` 按需加载；使用编辑器或 MCP 写回 Excel 以及运行 `fastexcelcheck` 时，需将同版本的 `cfggen-excel-write.jar` 放在 `cfggen.jar` 同目录。
+  - `cfggen-tools.jar`（开发工具与 MCP 服务包，源码位于 `cfgdev/cfggen-tools`）：承载 `-gen mcpserver`、`-tool fastexcelcheck` 和 `-tool csvencoding`，运行时加载同目录的 `cfggen.jar` 与 `cfggen-excel-write.jar`；已有启动 MCP 或 `fastexcelcheck` 的脚本需将入口 JAR 改为 `cfggen-tools.jar`，原有命令参数不变。
+
 - [破坏性] enum 声明合成的 comment 字段默认类型从 `text` 改为 `str`：enum 注释是策划/开发向备注，默认不应进入多语言体系。开 langSwitch 的项目生成代码中 `getComment()` 从 `Text` 变 `String`，语言文件中 enum comment 的翻译条目随之失效；确需国际化的 enum 请加 `(commentText)`。bytes 布局相应变化，各端需与生成器同步重生成。
 - Java 生成器新增 `beautifulName` 参数：开启后由 snake_case schema 名派生的标识符统一美化——类名/getter/all 函数名转 PascalCase（`factory_animation_type` -> `FactoryAnimationType`），enum/entry 常量转 SCREAMING_SNAKE_CASE（`ResetDuration`、`Reset_Duration` 都得到 `RESET_DURATION`）；生成器自带的后缀 `_Entry`/`_Detail` 原样保留以区隔包装类/详情类（`equip_config` 的 entry 类为 `EquipConfig_Entry`）；默认关闭保持原 `upper1`/`toUpperCase` 行为。
 
