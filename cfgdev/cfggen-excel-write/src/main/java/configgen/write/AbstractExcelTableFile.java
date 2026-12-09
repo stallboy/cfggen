@@ -4,8 +4,10 @@ import org.jspecify.annotations.Nullable;
 
 import configgen.util.FileUtil;
 import configgen.util.Logger;
+import configgen.write.RecordBlock.CellValue;
 import configgen.write.RecordBlock.RecordBlockTransformed;
 import org.apache.poi.ss.usermodel.*;
+import org.apache.poi.xssf.usermodel.XSSFCell;
 
 import java.io.InputStream;
 import java.io.IOException;
@@ -167,7 +169,7 @@ public abstract class AbstractExcelTableFile implements TableFile {
 
         // 写入记录块内容
         for (int lineOffset = 0; lineOffset < contentLineCount; lineOffset++) {
-            writeLine(actualStartLine + lineOffset, content.getRow(lineOffset));
+            writeLine(actualStartLine + lineOffset, content.getCellRow(lineOffset));
         }
     }
 
@@ -199,7 +201,47 @@ public abstract class AbstractExcelTableFile implements TableFile {
     /**
      * 把一行/列内容写入lineNum位置，lineData为null时的处理由方向决定
      */
-    protected abstract void writeLine(int lineNum, @Nullable String @Nullable [] lineData);
+    protected abstract void writeLine(int lineNum, @Nullable CellValue @Nullable [] lineData);
+
+    /**
+     * 超过 10^10 的长整数在 Excel / POI General 格式下会触发科学计数法（POI CellGeneralFormatter 在 |v| > 10^10 时转 %1.5E），
+     * 超过 2^53 在 IEEE 754 double 中还会丢失整数精度，因此超出 (-10^10, 10^10) 的整数按文本写入以保真。
+     */
+    private static final long EXCEL_NUMERIC_LONG_LIMIT = 10_000_000_000L;
+
+    /**
+     * 按配置字段推导出的单元格类型写入 POI Cell。
+     * <ul>
+     *   <li>整数（(-10^10, 10^10) 内）写为数值单元格；对 .xlsx 同步设置底层 XML 的 &lt;v&gt; 为十进制整数文本，
+     *       避免 POI 调用 String.valueOf(double) 产生 "1.0" 或 "1.0E7" 导致 FastExcel 回读成非整数字符串。</li>
+     *   <li>超出该范围的 long 按文本写入，避免科学计数法与 IEEE 754 精度丢失。</li>
+     *   <li>有限非空浮点数通过 Double.parseDouble(Float.toString(value)) 写为数值单元格，避免 (double) float 引入二进制尾数误差。</li>
+     * </ul>
+     */
+    protected static void writeCell(Cell cell, CellValue cellValue) {
+        switch (cellValue) {
+            case CellValue.Str(String value) -> cell.setCellValue(value);
+            case CellValue.Bool(boolean value) -> cell.setCellValue(value);
+            case CellValue.IntNum(long value) -> {
+                if (value > -EXCEL_NUMERIC_LONG_LIMIT && value < EXCEL_NUMERIC_LONG_LIMIT) {
+                    cell.setCellValue((double) value);
+                    if (cell instanceof XSSFCell xssfCell) {
+                        xssfCell.getCTCell().setV(Long.toString(value));
+                    }
+                } else {
+                    cell.setCellValue(Long.toString(value));
+                }
+            }
+            case CellValue.FloatNum(float value, String text) -> {
+                if (!text.isEmpty() && Float.isFinite(value)) {
+                    double d = value == 0.0f ? 0.0 : Double.parseDouble(Float.toString(value));
+                    cell.setCellValue(d);
+                } else {
+                    cell.setCellValue(text);
+                }
+            }
+        }
+    }
 
 
     protected @Nullable String getCellValue(int row, int col) {

@@ -77,4 +77,29 @@ class RecordBlockTest {
         List<Integer> indices = List.of(1);
         assertThrows(IllegalArgumentException.class, () -> new RecordBlockTransformed(block, indices));
     }
+
+    @Test
+    void testTypedCells() {
+        RecordBlock block = new RecordBlock(7);
+        block.setCell(0, 0, true);
+        block.setCell(0, 1, 10000001);
+        block.setCell(0, 2, 9_999_999_999L);
+        block.setCell(0, 3, 10_000_000_000L);
+        block.setCell(0, 4, Long.MIN_VALUE);
+        block.setCell(0, 5, 0.1f, "0.1");
+        block.setCell(0, 6, 0.0f, "");
+
+        RecordBlockTransformed transformed = new RecordBlockTransformed(block, List.of(0, 1, 2, 3, 4, 5, 6));
+        var cellRow = requireNonNull(transformed.getCellRow(0));
+        assertEquals(new RecordBlock.CellValue.Bool(true), cellRow[0]);
+        assertEquals(new RecordBlock.CellValue.IntNum(10000001L), cellRow[1]);
+        assertEquals(new RecordBlock.CellValue.IntNum(9_999_999_999L), cellRow[2]);
+        assertEquals(new RecordBlock.CellValue.IntNum(10_000_000_000L), cellRow[3]);
+        assertEquals(new RecordBlock.CellValue.IntNum(Long.MIN_VALUE), cellRow[4]);
+        assertEquals(new RecordBlock.CellValue.FloatNum(0.1f, "0.1"), cellRow[5]);
+        assertEquals(new RecordBlock.CellValue.FloatNum(0.0f, ""), cellRow[6]);
+
+        var strRow = requireNonNull(transformed.getRow(0));
+        assertArrayEquals(new String[]{"true", "10000001", "9999999999", "10000000000", Long.toString(Long.MIN_VALUE), "0.1", ""}, strRow);
+    }
 }

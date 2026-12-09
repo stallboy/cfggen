@@ -2,6 +2,7 @@ package configgen.write;
 
 import org.jspecify.annotations.Nullable;
 
+import configgen.write.RecordBlock.CellValue;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.Row;
 
@@ -57,14 +58,14 @@ public class ColumnModeExcelTableFile extends AbstractExcelTableFile {
     }
 
     @Override
-    protected void writeLine(int lineNum, @Nullable String @Nullable [] lineData) {
+    protected void writeLine(int lineNum, @Nullable CellValue @Nullable [] lineData) {
         if (lineData == null) {
             return;
         }
 
         // 写入该列的所有单元格
         for (int row = 0; row < lineData.length; row++) {
-            String cellValue = lineData[row];
+            CellValue cellValue = lineData[row];
             if (cellValue != null) {
                 Row sheetRow = sheet.getRow(row);
                 if (sheetRow == null) {
@@ -74,7 +75,7 @@ public class ColumnModeExcelTableFile extends AbstractExcelTableFile {
                 if (cell == null) {
                     cell = sheetRow.createCell(lineNum);
                 }
-                cell.setCellValue(cellValue);
+                writeCell(cell, cellValue);
             }
         }
     }

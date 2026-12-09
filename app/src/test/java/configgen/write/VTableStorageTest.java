@@ -251,4 +251,187 @@ class VTableStorageTest {
         long expected = Arrays.stream(expectedSpawns).sum();
         assertEquals(expected, nonEmptyDataLines, "physical data line count (residue check)");
     }
+
+    @ParameterizedTest
+    @CsvSource({"false", "true"})
+    void addOrUpdateXlsxWritesTypedCellsBySchema(boolean columnMode) throws IOException {
+        String metadata = columnMode ? " (columnMode)" : "";
+        String cfgStr = """
+                struct Sub {
+                    count:int;
+                    enabled:bool;
+                }
+                table t[id]%s {
+                    id:int;
+                    flag:bool;
+                    smallLong:long;
+                    bigLong:long;
+                    ratio:float;
+                    code:str;
+                    sub:Sub;
+                    nums:list<int> (block=1);
+                    sepNums:list<int> (sep=',');
+                }
+                """.formatted(metadata);
+        Resources.addTempFileFromText("config.cfg", tempDir, cfgStr);
+
+        Path source = tempDir.resolve("t.xlsx");
+        String[][] initialData = {
+                {"ID", "开关", "短长整", "大长整", "比例", "文本编码", "子数量", "子开关", "数组", "分隔数组"},
+                {"id", "flag", "smallLong", "bigLong", "ratio", "code", "sub.count", "sub.enabled", "nums", "sepNums"},
+                {"1", "false", "10", "100", "0.5", "001", "2", "false", "10", "1,2"}
+        };
+        try (var workbook = new XSSFWorkbook();
+             var output = Files.newOutputStream(source)) {
+            var sheet = workbook.createSheet("t");
+            for (int line = 0; line < initialData.length; line++) {
+                for (int field = 0; field < initialData[line].length; field++) {
+                    int row = columnMode ? field : line;
+                    int col = columnMode ? line : field;
+                    var physicalRow = sheet.getRow(row);
+                    if (physicalRow == null) {
+                        physicalRow = sheet.createRow(row);
+                    }
+                    physicalRow.createCell(col).setCellValue(initialData[line][field]);
+                }
+            }
+            workbook.write(output);
+        }
+
+        Context ctx = Context.load(tempDir);
+        CfgValue initial = ctx.makeValue();
+
+        // 更新已有记录（原本全为字符串 cell），并新增一条包含大整数/边界整数的记录
+        String updateJson = """
+                {
+                    "id": 1,
+                    "flag": true,
+                    "smallLong": 9999999999,
+                    "bigLong": 1234567890123456789,
+                    "ratio": 0.1,
+                    "code": "123",
+                    "sub": {"count": -2147483648, "enabled": true},
+                    "nums": [10000001, 2147483647],
+                    "sepNums": [3, 4]
+                }
+                """;
+        var updateRes = AddOrUpdateService.addOrUpdateRecord(ctx, initial, "t", updateJson);
+        assertEquals(AddOrUpdateService.AddOrUpdateErrorCode.UpdateOK, updateRes.errorCode());
+        assertTrue(updateRes.errorMessages().isEmpty(), () -> "unexpected errors: " + updateRes.errorMessages());
+
+        String addJson = """
+                {
+                    "id": 10000002,
+                    "flag": false,
+                    "smallLong": -123,
+                    "bigLong": 10000000000,
+                    "ratio": 0.0001,
+                    "code": "true",
+                    "sub": {"count": 0, "enabled": false},
+                    "nums": [5],
+                    "sepNums": [6]
+                }
+                """;
+        var addRes = AddOrUpdateService.addOrUpdateRecord(ctx, requireNonNull(updateRes.newCfgValue()), "t", addJson);
+        assertEquals(AddOrUpdateService.AddOrUpdateErrorCode.AddOK, addRes.errorCode());
+        assertTrue(addRes.errorMessages().isEmpty(), () -> "unexpected errors: " + addRes.errorMessages());
+
+        // 用 POI 直接检查单元格物理类型与值
+        try (var input = Files.newInputStream(source);
+             var workbook = new XSSFWorkbook(input)) {
+            Sheet sheet = workbook.getSheet("t");
+            int line1 = 2; // id=1 首行
+            int line2 = 3; // nums[1] 续行
+            int line3 = 4; // id=10000002 行
+
+            assertEquals(CellType.NUMERIC, cellAt(sheet, columnMode, line1, 0).getCellType());
+            assertEquals(1.0, cellAt(sheet, columnMode, line1, 0).getNumericCellValue());
+            assertEquals("1", ((org.apache.poi.xssf.usermodel.XSSFCell) cellAt(sheet, columnMode, line1, 0)).getCTCell().getV());
+
+            assertEquals(CellType.BOOLEAN, cellAt(sheet, columnMode, line1, 1).getCellType());
+            assertTrue(cellAt(sheet, columnMode, line1, 1).getBooleanCellValue());
+
+            assertEquals(CellType.NUMERIC, cellAt(sheet, columnMode, line1, 2).getCellType());
+            assertEquals(9999999999.0, cellAt(sheet, columnMode, line1, 2).getNumericCellValue());
+            assertEquals("9999999999", ((org.apache.poi.xssf.usermodel.XSSFCell) cellAt(sheet, columnMode, line1, 2)).getCTCell().getV());
+
+            assertEquals(CellType.STRING, cellAt(sheet, columnMode, line1, 3).getCellType());
+            assertEquals("1234567890123456789", cellAt(sheet, columnMode, line1, 3).getStringCellValue());
+
+            assertEquals(CellType.NUMERIC, cellAt(sheet, columnMode, line1, 4).getCellType());
+            assertEquals(0.1, cellAt(sheet, columnMode, line1, 4).getNumericCellValue());
+
+            // str 字段即使内容看起来像数字，也保持为 STRING
+            assertEquals(CellType.STRING, cellAt(sheet, columnMode, line1, 5).getCellType());
+            assertEquals("123", cellAt(sheet, columnMode, line1, 5).getStringCellValue());
+
+            // 嵌套 struct 按子字段类型写入
+            assertEquals(CellType.NUMERIC, cellAt(sheet, columnMode, line1, 6).getCellType());
+            assertEquals("-2147483648", ((org.apache.poi.xssf.usermodel.XSSFCell) cellAt(sheet, columnMode, line1, 6)).getCTCell().getV());
+            assertEquals(CellType.BOOLEAN, cellAt(sheet, columnMode, line1, 7).getCellType());
+            assertTrue(cellAt(sheet, columnMode, line1, 7).getBooleanCellValue());
+
+            // block list 元素按 int 写入 NUMERIC，且无科学计数法
+            assertEquals(CellType.NUMERIC, cellAt(sheet, columnMode, line1, 8).getCellType());
+            assertEquals(10000001.0, cellAt(sheet, columnMode, line1, 8).getNumericCellValue());
+            assertEquals("10000001", ((org.apache.poi.xssf.usermodel.XSSFCell) cellAt(sheet, columnMode, line1, 8)).getCTCell().getV());
+            assertEquals(CellType.NUMERIC, cellAt(sheet, columnMode, line2, 8).getCellType());
+            assertEquals("2147483647", ((org.apache.poi.xssf.usermodel.XSSFCell) cellAt(sheet, columnMode, line2, 8)).getCTCell().getV());
+
+            // sep list 保持 STRING
+            assertEquals(CellType.STRING, cellAt(sheet, columnMode, line1, 9).getCellType());
+            assertEquals("3,4", cellAt(sheet, columnMode, line1, 9).getStringCellValue());
+
+            // 新增行检查
+            assertEquals(CellType.NUMERIC, cellAt(sheet, columnMode, line3, 0).getCellType());
+            assertEquals("10000002", ((org.apache.poi.xssf.usermodel.XSSFCell) cellAt(sheet, columnMode, line3, 0)).getCTCell().getV());
+            assertEquals(CellType.BOOLEAN, cellAt(sheet, columnMode, line3, 1).getCellType());
+            assertFalse(cellAt(sheet, columnMode, line3, 1).getBooleanCellValue());
+            assertEquals(CellType.NUMERIC, cellAt(sheet, columnMode, line3, 2).getCellType());
+            assertEquals(-123.0, cellAt(sheet, columnMode, line3, 2).getNumericCellValue());
+            assertEquals(CellType.STRING, cellAt(sheet, columnMode, line3, 3).getCellType());
+            assertEquals("10000000000", cellAt(sheet, columnMode, line3, 3).getStringCellValue());
+            assertEquals(CellType.NUMERIC, cellAt(sheet, columnMode, line3, 4).getCellType());
+            assertEquals(0.0001, cellAt(sheet, columnMode, line3, 4).getNumericCellValue());
+            assertEquals(CellType.STRING, cellAt(sheet, columnMode, line3, 5).getCellType());
+            assertEquals("true", cellAt(sheet, columnMode, line3, 5).getStringCellValue());
+            assertEquals(CellType.NUMERIC, cellAt(sheet, columnMode, line3, 6).getCellType());
+            assertEquals("0", ((org.apache.poi.xssf.usermodel.XSSFCell) cellAt(sheet, columnMode, line3, 6)).getCTCell().getV());
+            assertEquals(CellType.BOOLEAN, cellAt(sheet, columnMode, line3, 7).getCellType());
+            assertFalse(cellAt(sheet, columnMode, line3, 7).getBooleanCellValue());
+        }
+
+        // 用 FastExcel 重新完整加载，验证无类型解析报错且所有值准确回读
+        CfgValue reloaded = Context.load(tempDir).makeValue();
+        VTable reloadedTable = requireNonNull(reloaded.getTable("t"));
+        assertEquals(2, reloadedTable.primaryKeyMap().size());
+
+        VStruct r1 = requireNonNull(reloadedTable.primaryKeyMap().get(new CfgValue.VInt(1, configgen.data.Source.DFile.of("t", "t"))));
+        assertEquals(new CfgValue.VBool(true, configgen.data.Source.DFile.of("t", "t")), r1.values().get(1));
+        assertEquals(9999999999L, ((CfgValue.VLong) r1.values().get(2)).value());
+        assertEquals(1234567890123456789L, ((CfgValue.VLong) r1.values().get(3)).value());
+        assertEquals(0.1f, ((CfgValue.VFloat) r1.values().get(4)).value());
+        assertEquals("123", ((CfgValue.VString) r1.values().get(5)).value());
+        VStruct r1Sub = (VStruct) r1.values().get(6);
+        assertEquals(Integer.MIN_VALUE, ((CfgValue.VInt) r1Sub.values().get(0)).value());
+        assertTrue(((CfgValue.VBool) r1Sub.values().get(1)).value());
+        assertEquals(List.of(10000001, Integer.MAX_VALUE), ((VList) r1.values().get(7)).valueList().stream()
+                .map(v -> ((CfgValue.VInt) v).value()).toList());
+
+        VStruct r2 = requireNonNull(reloadedTable.primaryKeyMap().get(new CfgValue.VInt(10000002, configgen.data.Source.DFile.of("t", "t"))));
+        assertEquals(new CfgValue.VBool(false, configgen.data.Source.DFile.of("t", "t")), r2.values().get(1));
+        assertEquals(-123L, ((CfgValue.VLong) r2.values().get(2)).value());
+        assertEquals(10000000000L, ((CfgValue.VLong) r2.values().get(3)).value());
+        assertEquals(0.0001f, ((CfgValue.VFloat) r2.values().get(4)).value());
+        assertEquals("true", ((CfgValue.VString) r2.values().get(5)).value());
+        VStruct r2Sub = (VStruct) r2.values().get(6);
+        assertEquals(0, ((CfgValue.VInt) r2Sub.values().get(0)).value());
+        assertFalse(((CfgValue.VBool) r2Sub.values().get(1)).value());
+    }
+
+    private static org.apache.poi.ss.usermodel.Cell cellAt(Sheet sheet, boolean columnMode, int line, int field) {
+        int row = columnMode ? field : line;
+        int col = columnMode ? line : field;
+        return requireNonNull(requireNonNull(sheet.getRow(row)).getCell(col));
+    }
 }

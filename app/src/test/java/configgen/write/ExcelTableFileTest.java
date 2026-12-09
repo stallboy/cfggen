@@ -6,9 +6,13 @@ import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.xssf.usermodel.XSSFCell;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.FileOutputStream;
 import java.nio.file.Path;
@@ -295,6 +299,80 @@ class ExcelTableFileTest {
             assertEquals("1", row2.getCell(0).getStringCellValue());
             assertEquals("注释1", row2.getCell(1).getStringCellValue());
             assertEquals("A", row2.getCell(2).getStringCellValue());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void testWriteTypedCellBoundaries(boolean xlsx) throws Exception {
+        Path excelPath = tempDir.resolve(xlsx ? "typed.xlsx" : "typed.xls");
+        try (Workbook wb = WorkbookFactory.create(xlsx)) {
+            Sheet sheet = wb.createSheet("Sheet1");
+            Row row0 = sheet.createRow(0);
+            Row row1 = sheet.createRow(1);
+            for (int i = 0; i < 12; i++) {
+                row0.createCell(i).setCellValue("H" + i);
+                row1.createCell(i).setCellValue("f" + i);
+            }
+            try (FileOutputStream fos = new FileOutputStream(excelPath.toFile())) {
+                wb.write(fos);
+            }
+        }
+
+        RecordBlock block = new RecordBlock(12);
+        block.setCell(0, 0, Integer.MIN_VALUE);
+        block.setCell(0, 1, Integer.MAX_VALUE);
+        block.setCell(0, 2, -9_999_999_999L);
+        block.setCell(0, 3, 9_999_999_999L);
+        block.setCell(0, 4, -10_000_000_000L);
+        block.setCell(0, 5, 10_000_000_000L);
+        block.setCell(0, 6, Long.MIN_VALUE);
+        block.setCell(0, 7, 0.1f, "0.1");
+        block.setCell(0, 8, -0.0f, "-0.0");
+        block.setCell(0, 9, 0.0f, "");
+        block.setCell(0, 10, Float.NaN, "NaN");
+        block.setCell(0, 11, true);
+
+        try (ExcelTableFile tableFile = new ExcelTableFile(excelPath, "Sheet1", 2)) {
+            tableFile.insertRecordBlock(-1, 0, new RecordBlockTransformed(block, List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)));
+            tableFile.saveAndClose();
+        }
+
+        try (Workbook wb = WorkbookFactory.create(excelPath.toFile(), null, true)) {
+            Row row2 = wb.getSheet("Sheet1").getRow(2);
+            assertEquals(CellType.NUMERIC, row2.getCell(0).getCellType());
+            assertEquals((double) Integer.MIN_VALUE, row2.getCell(0).getNumericCellValue());
+            assertEquals(CellType.NUMERIC, row2.getCell(1).getCellType());
+            assertEquals((double) Integer.MAX_VALUE, row2.getCell(1).getNumericCellValue());
+            assertEquals(CellType.NUMERIC, row2.getCell(2).getCellType());
+            assertEquals(-9_999_999_999.0, row2.getCell(2).getNumericCellValue());
+            assertEquals(CellType.NUMERIC, row2.getCell(3).getCellType());
+            assertEquals(9_999_999_999.0, row2.getCell(3).getNumericCellValue());
+            if (xlsx) {
+                assertEquals(Integer.toString(Integer.MIN_VALUE), ((XSSFCell) row2.getCell(0)).getCTCell().getV());
+                assertEquals(Integer.toString(Integer.MAX_VALUE), ((XSSFCell) row2.getCell(1)).getCTCell().getV());
+                assertEquals("-9999999999", ((XSSFCell) row2.getCell(2)).getCTCell().getV());
+                assertEquals("9999999999", ((XSSFCell) row2.getCell(3)).getCTCell().getV());
+            }
+
+            assertEquals(CellType.STRING, row2.getCell(4).getCellType());
+            assertEquals("-10000000000", row2.getCell(4).getStringCellValue());
+            assertEquals(CellType.STRING, row2.getCell(5).getCellType());
+            assertEquals("10000000000", row2.getCell(5).getStringCellValue());
+            assertEquals(CellType.STRING, row2.getCell(6).getCellType());
+            assertEquals(Long.toString(Long.MIN_VALUE), row2.getCell(6).getStringCellValue());
+
+            assertEquals(CellType.NUMERIC, row2.getCell(7).getCellType());
+            assertEquals(0.1, row2.getCell(7).getNumericCellValue());
+            assertEquals(CellType.NUMERIC, row2.getCell(8).getCellType());
+            assertEquals(0.0, row2.getCell(8).getNumericCellValue());
+            assertEquals(CellType.STRING, row2.getCell(9).getCellType());
+            assertEquals("", row2.getCell(9).getStringCellValue());
+            assertEquals(CellType.STRING, row2.getCell(10).getCellType());
+            assertEquals("NaN", row2.getCell(10).getStringCellValue());
+
+            assertEquals(CellType.BOOLEAN, row2.getCell(11).getCellType());
+            assertTrue(row2.getCell(11).getBooleanCellValue());
         }
     }
 }

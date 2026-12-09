@@ -73,7 +73,7 @@ public class RecordBlockMapper {
                 default -> {
                     switch (value) {
                         case PrimitiveValue pv -> {
-                            block.setCell(startRow, nextCol, pv.toStr());
+                            setPrimitiveCell(startRow, nextCol, pv);
                             nextCol++;
                         }
 
@@ -210,7 +210,7 @@ public class RecordBlockMapper {
     private int mapSimpleValue(SimpleValue value, int row, int col) {
         switch (value) {
             case PrimitiveValue pv -> {
-                block.setCell(row, col, pv.toStr());
+                setPrimitiveCell(row, col, pv);
                 return 1;
             }
             case VStruct vStruct -> {
@@ -305,6 +305,16 @@ public class RecordBlockMapper {
 
         return new NextColAndUseRow(startCol + fix * elemSpan,
                 Math.max(1, nextRow - startRow));
+    }
+
+    private void setPrimitiveCell(int row, int col, PrimitiveValue pv) {
+        switch (pv) {
+            case VBool vBool -> block.setCell(row, col, vBool.value());
+            case VInt vInt -> block.setCell(row, col, vInt.value());
+            case VLong vLong -> block.setCell(row, col, vLong.value());
+            case VFloat vFloat -> block.setCell(row, col, vFloat.value(), vFloat.repr());
+            case StringValue stringValue -> block.setCell(row, col, stringValue.value());
+        }
     }
 
 }

@@ -2,6 +2,7 @@ package configgen.write;
 
 import org.jspecify.annotations.Nullable;
 
+import configgen.write.RecordBlock.CellValue;
 import org.apache.poi.ss.usermodel.*;
 
 import java.nio.file.Path;
@@ -55,7 +56,7 @@ public class ExcelTableFile extends AbstractExcelTableFile {
     }
 
     @Override
-    protected void writeLine(int lineNum, @Nullable String @Nullable [] lineData) {
+    protected void writeLine(int lineNum, @Nullable CellValue @Nullable [] lineData) {
         Row row = sheet.getRow(lineNum);
         if (row == null) {
             row = sheet.createRow(lineNum);
@@ -64,13 +65,13 @@ public class ExcelTableFile extends AbstractExcelTableFile {
         if (lineData != null) {
             // 写入该行的所有单元格
             for (int col = 0; col < lineData.length; col++) {
-                String cellValue = lineData[col];
+                CellValue cellValue = lineData[col];
                 if (cellValue != null) { // null时，前置步骤保证了cell是blank
                     Cell cell = row.getCell(col);
                     if (cell == null) {
                         cell = row.createCell(col);
                     }
-                    cell.setCellValue(cellValue);
+                    writeCell(cell, cellValue);
                 }
             }
         }
