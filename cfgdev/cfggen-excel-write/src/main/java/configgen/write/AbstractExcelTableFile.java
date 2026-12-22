@@ -193,6 +193,15 @@ public abstract class AbstractExcelTableFile implements TableFile {
      */
     protected abstract int appendLineNum();
 
+    // 追加时忽略表尾仅含格式的单元格。公式即使显示为空也要保留。
+    protected static boolean hasContent(Cell cell) {
+        return switch (cell.getCellType()) {
+            case BLANK -> false;
+            case STRING -> !cell.getStringCellValue().isEmpty();
+            default -> true;
+        };
+    }
+
     /**
      * 将from位置及后续的行/列移动count个位置
      */

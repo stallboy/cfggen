@@ -43,7 +43,18 @@ public class ColumnModeExcelTableFile extends AbstractExcelTableFile {
 
     @Override
     protected int appendLineNum() {
-        return getColumnCount();
+        int nextColumn = 0;
+        for (Row row : sheet) {
+            if (row.getLastCellNum() <= nextColumn) {
+                continue;
+            }
+            for (Cell cell : row) {
+                if (cell.getColumnIndex() >= nextColumn && hasContent(cell)) {
+                    nextColumn = cell.getColumnIndex() + 1;
+                }
+            }
+        }
+        return nextColumn;
     }
 
     @Override

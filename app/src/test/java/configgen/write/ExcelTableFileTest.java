@@ -114,6 +114,23 @@ class ExcelTableFileTest {
     }
 
     @Test
+    void appendKeepsFormulaEvenWhenItDisplaysEmptyText() throws Exception {
+        Path excelPath = tempDir.resolve("formula.xlsx");
+        try (Workbook wb = new XSSFWorkbook();
+             var output = new FileOutputStream(excelPath.toFile())) {
+            Sheet sheet = wb.createSheet("Sheet1");
+            sheet.createRow(2).createCell(1).setCellFormula("\"\"");
+            sheet.createRow(3).createCell(0).setCellValue("");
+            sheet.createRow(4).setHeightInPoints(24);
+            wb.write(output);
+        }
+
+        try (var file = new ExcelTableFile(excelPath, "Sheet1", 2)) {
+            assertEquals(3, file.appendLineNum());
+        }
+    }
+
+    @Test
     void testInsertWithShift() throws Exception {
         Path excelPath = tempDir.resolve("shift.xlsx");
         try (Workbook wb = new XSSFWorkbook()) {
