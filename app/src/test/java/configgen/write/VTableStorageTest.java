@@ -11,6 +11,7 @@ import configgen.value.ValueUtil;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.ss.util.CellUtil;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -122,6 +123,46 @@ class VTableStorageTest {
             }
             assertEquals("20", sheet.getRow(columnMode ? 2 : 4).getCell(columnMode ? 4 : 2).getStringCellValue());
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false", "true"})
+    void appendXlsxIgnoresTrailingFormatting(boolean columnMode) throws IOException {
+        String metadata = columnMode ? " (columnMode)" : "";
+        Resources.addTempFileFromText("config.cfg", tempDir, "table t[id]" + metadata + " { id:int; }");
+        Path source = tempDir.resolve("t.xlsx");
+        try (var workbook = new XSSFWorkbook();
+             var output = Files.newOutputStream(source)) {
+            var sheet = workbook.createSheet("t");
+            var version = workbook.getSpreadsheetVersion();
+            int limit = columnMode ? version.getLastColumnIndex() : version.getLastRowIndex();
+            var style = workbook.createCellStyle();
+            style.setWrapText(true);
+            createIdCell(sheet, columnMode, 0).setCellValue("ID");
+            createIdCell(sheet, columnMode, 1).setCellValue("id");
+            createIdCell(sheet, columnMode, 84).setCellValue("1");
+            createIdCell(sheet, columnMode, 85).setCellStyle(style);
+            createIdCell(sheet, columnMode, limit).setCellStyle(style);
+            workbook.write(output);
+        }
+
+        Context context = Context.load(tempDir);
+        var result = AddOrUpdateService.addOrUpdateRecord(context, context.makeValue(), "t", "{\"id\":2}");
+        assertEquals(AddOrUpdateService.AddOrUpdateErrorCode.AddOK, result.errorCode());
+        assertTrue(result.errorMessages().isEmpty(), result.errorMessages()::toString);
+        var reloaded = requireNonNull(requireNonNull(result.newCfgValue()).getTable("t"));
+        assertEquals(List.of("1", "2"), reloaded.primaryKeyMap().keySet().stream().map(Value::packStr).sorted().toList());
+        try (var workbook = WorkbookFactory.create(source.toFile(), null, true)) {
+            Sheet sheet = workbook.getSheet("t");
+            assertEquals("1", cellAt(sheet, columnMode, 84, 0).getStringCellValue());
+            var added = cellAt(sheet, columnMode, 85, 0);
+            assertEquals(2, added.getNumericCellValue());
+            assertTrue(added.getCellStyle().getWrapText());
+        }
+    }
+
+    private static org.apache.poi.ss.usermodel.Cell createIdCell(Sheet sheet, boolean columnMode, int line) {
+        return CellUtil.getRow(columnMode ? 0 : line, sheet).createCell(columnMode ? line : 0);
     }
 
     @Test

@@ -42,7 +42,17 @@ public class ExcelTableFile extends AbstractExcelTableFile {
 
     @Override
     protected int appendLineNum() {
-        return sheet.getLastRowNum() + 1;
+        // 只遍历实际存在的行，避免从 Excel 行数上限逐行回溯。
+        int nextRow = 0;
+        for (Row row : sheet) {
+            for (Cell cell : row) {
+                if (hasContent(cell)) {
+                    nextRow = row.getRowNum() + 1;
+                    break;
+                }
+            }
+        }
+        return nextRow;
     }
 
     @Override
